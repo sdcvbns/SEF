@@ -639,23 +639,34 @@
   </div>
 </div>
 
-<!-- نافذة تسديد / دفع مبلغ من الأمانة المالية -->
+<!-- نافذة تسديد / أخذ مبلغ من الأمانة المالية -->
 <div id="pay-amana-modal" class="modal-bg hidden">
   <div class="modal">
-    <h3><span class="material-symbols-rounded">payments</span> دفع مبلغ من الأمانة</h3>
+    <h3><span class="material-symbols-rounded">payments</span> أخذ / دفع مبلغ من الأمانة</h3>
     <input type="hidden" id="pay-am-id">
     <p id="pay-am-info" style="font-size:0.84rem; color:var(--muted); margin-bottom:8px;"></p>
     <div style="display:grid; grid-template-columns:2fr 1fr; gap:8px; align-items:center;">
-      <input type="number" id="pay-am-amount" placeholder="المبلغ المراد دفعه *" min="1" oninput="updateAmanaRemainingPreview()">
+      <input type="number" id="pay-am-amount" placeholder="المبلغ المأخوذ / المدفوع *" min="1" oninput="updateAmanaRemainingPreview()">
       <select id="pay-am-currency" style="margin:6px 0;" onchange="updateAmanaRemainingPreview()">
         <option value="IQD">د.ع</option>
         <option value="USD">$</option>
       </select>
     </div>
-    <div id="pay-am-remaining-box" style="background:var(--surface-container); border:1px solid var(--line); border-radius:var(--r-sm); padding:10px; margin-top:8px; font-size:0.84rem;">
-      <div>المبلغ الباقي بعد الدفع: <strong id="pay-am-remaining-val" style="color:var(--brand);">0</strong></div>
+    <input type="text" id="pay-am-note" placeholder="ملاحظة عند أخذ المبلغ (اختياري)..." style="margin-top:6px;">
+    <label style="font-size:0.80rem; color:var(--muted); display:block; margin-top:6px;">صورة عند أخذ المبلغ (اختياري)</label>
+    <input type="file" id="pay-am-photo" accept="image/*" onchange="processAmanaTakeImage(event)" style="margin-bottom:6px;">
+    <div id="pay-am-photo-preview" class="receipt-preview-box hidden">
+      <img id="pay-am-photo-preview-img" onclick="openLightbox(this.src, 'معاينة صورة أخذ المبلغ من الأمانة')" title="انقر لتكبير الصورة">
+      <div style="flex:1; font-size:0.78rem;">
+        <div style="color:var(--success); font-weight:700;">تم تجهيز صورة أخذ المبلغ ✓</div>
+        <div style="color:var(--muted); font-size:0.72rem;">ستُعرض مع تفاصيل الأمانة وسجل المبالغ المأخوذة</div>
+      </div>
+      <button type="button" class="danger" onclick="clearAmanaTakeAttachment()" style="width:auto; padding:6px 10px; font-size:0.72rem; margin:0;">إزالة</button>
     </div>
-    <button type="button" onclick="confirmAmanaPayment()" style="margin-top:12px;">تأكيد الدفع وتحديث الأمانة</button>
+    <div id="pay-am-remaining-box" style="background:var(--surface-container); border:1px solid var(--line); border-radius:var(--r-sm); padding:10px; margin-top:8px; font-size:0.84rem;">
+      <div>المبلغ الباقي بعد الأخذ: <strong id="pay-am-remaining-val" style="color:var(--brand);">0</strong></div>
+    </div>
+    <button type="button" onclick="confirmAmanaPayment()" style="margin-top:12px;">تأكيد أخذ المبلغ وتحديث الأمانة</button>
     <button type="button" class="secondary" onclick="closeModal('pay-amana-modal')" style="margin-top:6px;">إلغاء</button>
   </div>
 </div>
@@ -1105,6 +1116,7 @@ function hasPriorRegistration() {
 let base64Photo = "";
 let base64ReceiptPhoto = "";
 let base64AmanaPhoto = "";
+let base64AmanaTakePhoto = "";
 let pendingDeleteAction = null;
 let lockoutInterval = null;
 let updateCountdownInterval = null;
@@ -2271,7 +2283,15 @@ async function fetchAllData(showNotify = false) {
       customers = data.customers || [];
       transactions = data.transactions || [];
       creditorDebts = data.creditorDebts || [];
-      amanatList = data.amanat || [];
+      amanatList = (data.amanat || []).map(item => {
+        const usdData = getLocalUsdData();
+        const loc = usdData.amanat && item.id ? usdData.amanat[String(item.id)] : null;
+        return Object.assign({}, item, {
+          takes: Array.isArray(item.takes) && item.takes.length > 0
+            ? item.takes
+            : (loc && Array.isArray(loc.takes) ? loc.takes : [])
+        });
+      });
       if (data.profile) {
         officeProfile = data.profile;
         applyOfficeProfile();
@@ -2413,7 +2433,7 @@ function renderCustomerAccountStatement(custId, yearVal) {
   container.innerHTML = `
     <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; font-size:0.76rem; color:var(--muted); margin-bottom:8px; background:var(--surface-high); padding:8px 10px; border-radius:var(--r-sm);">
       <span>مجموع الديون (${targetYear}): <b style="color:var(--danger);">${yearDebtIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--danger);">' + yearDebtUSD.toLocaleString() + ' $</b>' : ''}</span>
-      <span>مجموع التسديد (${targetYear}): <b style="color:var(--success);">${yearPaidIQD.toLocaleString()} د.ع</b> ${yearPaidUSD > 0 ? '| <b style="color:var(--success);">' + yearPaidUSD.toLocaleString() + ' $</b>' : ''}</span>
+      <span>مجموع التسديد (${targetYear}): <b style="color:var(--success);">${yearPaidIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--success);">' + yearPaidUSD.toLocaleString() + ' $</b>' : ''}</span>
     </div>
     <div class="statement-table-wrap">
       <table class="statement-table">
@@ -2732,6 +2752,43 @@ function processAmanaImage(event) {
     img.src = e.target.result;
   };
   reader.readAsDataURL(file);
+}
+
+function processAmanaTakeImage(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const img = new Image();
+    img.onload = function() {
+      const canvas = document.createElement('canvas');
+      const MAX_WIDTH = 480;
+      const scale = Math.min(1, MAX_WIDTH / img.width);
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      base64AmanaTakePhoto = canvas.toDataURL('image/jpeg', 0.68);
+
+      const box = document.getElementById('pay-am-photo-preview');
+      const previewImg = document.getElementById('pay-am-photo-preview-img');
+      if (box && previewImg) {
+        previewImg.src = base64AmanaTakePhoto;
+        box.classList.remove('hidden');
+      }
+      showToast("تم إرفاق صورة أخذ المبلغ بنجاح ✓");
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearAmanaTakeAttachment() {
+  base64AmanaTakePhoto = "";
+  const inputEl = document.getElementById('pay-am-photo');
+  if (inputEl) inputEl.value = "";
+  const box = document.getElementById('pay-am-photo-preview');
+  if (box) box.classList.add('hidden');
 }
 
 function openLightbox(imgSrc, metaText = '', receiptData = null) {
@@ -3061,8 +3118,11 @@ function getAmanaComputedAmounts(a) {
   const remUSD = a.remainingUSD !== undefined && a.remainingUSD !== null
     ? Number(a.remainingUSD)
     : Math.max(0, totalUSD - paidUSD);
+  const takes = Array.isArray(a.takes) && a.takes.length > 0
+    ? a.takes
+    : (localAm && Array.isArray(localAm.takes) ? localAm.takes : []);
 
-  return { totalIQD, totalUSD, paidIQD, paidUSD, remIQD, remUSD };
+  return { totalIQD, totalUSD, paidIQD, paidUSD, remIQD, remUSD, takes };
 }
 
 function openPayAmanaModal(id) {
@@ -3076,9 +3136,12 @@ function openPayAmanaModal(id) {
   const vals = getAmanaComputedAmounts(a);
   document.getElementById('pay-am-id').value = a.id;
   document.getElementById('pay-am-info').textContent =
-    `صاحب الأمانة: ${a.person} | الكلي: ${vals.totalIQD.toLocaleString()} د.ع ${vals.totalUSD > 0 ? '| ' + vals.totalUSD.toLocaleString() + ' $' : ''} | المتبقي حالياً: ${vals.remIQD.toLocaleString()} د.ع ${vals.remUSD > 0 ? '| ' + vals.remUSD.toLocaleString() + ' $' : ''}`;
+    `صاحب الأمانة: ${a.person} | الكلي: ${vals.totalIQD.toLocaleString()} د.ع ${vals.totalUSD > 0 ? '| ' + vals.totalUSD.toLocaleString() + ' $' : ''} | المأخوذ سابقاً: ${vals.paidIQD.toLocaleString()} د.ع ${vals.paidUSD > 0 ? '| ' + vals.paidUSD.toLocaleString() + ' $' : ''} | المتبقي حالياً: ${vals.remIQD.toLocaleString()} د.ع ${vals.remUSD > 0 ? '| ' + vals.remUSD.toLocaleString() + ' $' : ''}`;
   document.getElementById('pay-am-currency').value = (vals.remIQD <= 0 && vals.remUSD > 0) ? 'USD' : 'IQD';
   document.getElementById('pay-am-amount').value = '';
+  const noteInput = document.getElementById('pay-am-note');
+  if (noteInput) noteInput.value = '';
+  clearAmanaTakeAttachment();
   updateAmanaRemainingPreview();
   document.getElementById('pay-amana-modal').classList.remove('hidden');
 }
@@ -3106,9 +3169,11 @@ async function confirmAmanaPayment() {
   const id = document.getElementById('pay-am-id').value;
   const payAmt = Number(document.getElementById('pay-am-amount').value || 0);
   const currency = document.getElementById('pay-am-currency').value === 'USD' ? 'USD' : 'IQD';
+  const takeNote = (document.getElementById('pay-am-note')?.value || '').trim();
+  const takePhoto = base64AmanaTakePhoto || "";
   const a = amanatList.find(x => String(x.id) === String(id));
   if (!a || payAmt <= 0) {
-    alert("يرجى إدخال المبلغ المراد دفعه");
+    alert("يرجى إدخال المبلغ المراد أخذه / دفعه");
     return;
   }
 
@@ -3117,19 +3182,31 @@ async function confirmAmanaPayment() {
   let newPaidUSD = vals.paidUSD;
   let newRemIQD = vals.remIQD;
   let newRemUSD = vals.remUSD;
+  let actualTakenAmt = payAmt;
 
   if (currency === 'USD') {
-    const actualPay = Math.min(payAmt, vals.remUSD > 0 ? vals.remUSD : payAmt);
-    newPaidUSD = vals.paidUSD + actualPay;
+    actualTakenAmt = Math.min(payAmt, vals.remUSD > 0 ? vals.remUSD : payAmt);
+    newPaidUSD = vals.paidUSD + actualTakenAmt;
     newRemUSD = Math.max(0, vals.totalUSD - newPaidUSD);
   } else {
-    const actualPay = Math.min(payAmt, vals.remIQD > 0 ? vals.remIQD : payAmt);
-    newPaidIQD = vals.paidIQD + actualPay;
+    actualTakenAmt = Math.min(payAmt, vals.remIQD > 0 ? vals.remIQD : payAmt);
+    newPaidIQD = vals.paidIQD + actualTakenAmt;
     newRemIQD = Math.max(0, vals.totalIQD - newPaidIQD);
   }
 
   const isFullyPaid = newRemIQD <= 0 && newRemUSD <= 0;
   const newStatus = isFullyPaid ? "تم إيصال الأمانة كاملاً مع المبلغ الكامل" : "الأمانة لم تصل كاملاً";
+
+  const takeEntry = {
+    id: 'take_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    amount: actualTakenAmt,
+    currency,
+    note: takeNote || 'بدون ملاحظة',
+    photo: takePhoto,
+    date: formatFullDateTimeAr(new Date())
+  };
+
+  const updatedTakes = [...vals.takes, takeEntry];
 
   a.type = a.type || 'مال';
   a.paidIQD = newPaidIQD;
@@ -3137,6 +3214,7 @@ async function confirmAmanaPayment() {
   a.remainingIQD = newRemIQD;
   a.remainingUSD = newRemUSD;
   a.status = newStatus;
+  a.takes = updatedTakes;
 
   const usdData = getLocalUsdData();
   usdData.amanat[String(a.id)] = {
@@ -3145,13 +3223,15 @@ async function confirmAmanaPayment() {
     paidIQD: newPaidIQD,
     paidUSD: newPaidUSD,
     remainingIQD: newRemIQD,
-    remainingUSD: newRemUSD
+    remainingUSD: newRemUSD,
+    takes: updatedTakes
   };
   saveLocalUsdData(usdData);
 
+  clearAmanaTakeAttachment();
   closeModal('pay-amana-modal');
   renderAmanatList();
-  showToast(isFullyPaid ? "تم دفع المبلغ الكامل وإيصال الأمانة ✓" : `تم تسجيل الدفعة والمتبقي: ${currency === 'USD' ? newRemUSD.toLocaleString() + ' $' : newRemIQD.toLocaleString() + ' د.ع'}`);
+  showToast(isFullyPaid ? "تم أخذ المبلغ الكامل وإيصال الأمانة ✓" : `تم تسجيل أخذ المبلغ والمتبقي: ${currency === 'USD' ? newRemUSD.toLocaleString() + ' $' : newRemIQD.toLocaleString() + ' د.ع'}`);
 
   try {
     await fetch(SCRIPT_URL, {
@@ -3162,13 +3242,16 @@ async function confirmAmanaPayment() {
         action: 'payAmana',
         id: a.id,
         type: a.type,
-        paidAmount: payAmt,
+        paidAmount: actualTakenAmt,
         currency,
         paidIQD: newPaidIQD,
         paidUSD: newPaidUSD,
         remainingIQD: newRemIQD,
         remainingUSD: newRemUSD,
-        status: newStatus
+        status: newStatus,
+        note: takeEntry.note,
+        photo: takePhoto,
+        takes: updatedTakes
       })
     });
   } catch (e) {}
@@ -3198,7 +3281,8 @@ async function setAmanaFullAmountDelivered(id) {
     paidIQD: vals.totalIQD,
     paidUSD: vals.totalUSD,
     remainingIQD: 0,
-    remainingUSD: 0
+    remainingUSD: 0,
+    takes: vals.takes
   };
   saveLocalUsdData(usdData);
 
@@ -3255,7 +3339,8 @@ async function saveAmana(e) {
       paidIQD,
       paidUSD,
       remainingIQD,
-      remainingUSD
+      remainingUSD,
+      takes: []
     };
     saveLocalUsdData(usdData);
   }
@@ -3313,20 +3398,56 @@ function renderAmanatList() {
     const vals = getAmanaComputedAmounts(a);
 
     let amtSummaryHtml = '';
+    let takesHistoryHtml = '';
     if (isMoney) {
       let totalParts = [];
       if (vals.totalIQD > 0 || vals.totalUSD === 0) totalParts.push(`${vals.totalIQD.toLocaleString()} د.ع`);
       if (vals.totalUSD > 0) totalParts.push(`${vals.totalUSD.toLocaleString()} $`);
+
+      let takenParts = [];
+      if (vals.paidIQD > 0 || vals.paidUSD === 0) takenParts.push(`${vals.paidIQD.toLocaleString()} د.ع`);
+      if (vals.paidUSD > 0) takenParts.push(`${vals.paidUSD.toLocaleString()} $`);
 
       let remParts = [];
       if (vals.remIQD > 0 || vals.remUSD === 0) remParts.push(`${vals.remIQD.toLocaleString()} د.ع`);
       if (vals.remUSD > 0) remParts.push(`${vals.remUSD.toLocaleString()} $`);
 
       amtSummaryHtml = `
-        <span style="display:block; font-size:0.78rem; color:var(--muted);">
-          المبلغ الكلي: <b>${totalParts.join(' | ')}</b> • المدفوع: <b style="color:var(--success);">${vals.paidIQD.toLocaleString()} د.ع</b>${vals.paidUSD > 0 ? ' / <b style="color:var(--success);">' + vals.paidUSD.toLocaleString() + ' $</b>' : ''} • الباقي: <b style="color:var(--danger);">${remParts.join(' | ')}</b>
-        </span>
+        <div style="background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-top:6px; font-size:0.78rem; line-height:1.65;">
+          <div>تفاصيل الأمانة الكلية: <b style="color:var(--brand);">${totalParts.join(' | ')}</b></div>
+          <div>الذي تم أخذه سابقاً: <b style="color:var(--success);">${takenParts.join(' | ')}</b></div>
+          <div>المبلغ المتبقي: <b style="color:var(--danger);">${remParts.join(' | ')}</b></div>
+        </div>
       `;
+
+      if (vals.takes && vals.takes.length > 0) {
+        const takeRows = vals.takes.map((tk, idx) => {
+          const currSym = tk.currency === 'USD' ? '$' : 'د.ع';
+          const safePerson = String(a.person || '').replace(/'/g, "\\'");
+          const safeNote = String(tk.note || 'بدون ملاحظة').replace(/'/g, "\\'");
+          const safeDate = String(tk.date || '').replace(/'/g, "\\'");
+          const thumbHtml = tk.photo
+            ? `<img src="${tk.photo}" style="width:42px;height:42px;object-fit:cover;border-radius:6px;cursor:pointer;border:1px solid var(--line);flex-shrink:0;" onclick="openLightbox(this.src, '${safePerson} — أخذ ${Number(tk.amount || 0).toLocaleString()} ${currSym} • ${safeDate}')" title="انقر لتكبير صورة أخذ المبلغ">`
+            : '';
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-bottom:1px dashed var(--line);">
+              <div style="font-size:0.75rem;">
+                <div><b>#${idx + 1} — أُخذ: <span style="color:var(--success);">${Number(tk.amount || 0).toLocaleString()} ${currSym}</span></b></div>
+                <div style="color:var(--muted);">ملاحظة: ${tk.note || 'بدون ملاحظة'}</div>
+                <div style="color:var(--muted); font-size:0.7rem;">${tk.date || ''}</div>
+              </div>
+              ${thumbHtml}
+            </div>
+          `;
+        }).join('');
+
+        takesHistoryHtml = `
+          <div style="background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; margin-top:6px;">
+            <div style="font-size:0.74rem; font-weight:700; color:var(--brand); margin-bottom:2px;">سجل المبالغ المأخوذة سابقاً (${vals.takes.length}):</div>
+            ${takeRows}
+          </div>
+        `;
+      }
     } else {
       amtSummaryHtml = `<span style="display:block; font-size:0.78rem; color:var(--muted);">نوع الأمانة: <b>حاجة</b></span>`;
     }
@@ -3335,7 +3456,7 @@ function renderAmanatList() {
 
     const moneyActionButtons = isMoney ? `
       <button onclick="openPayAmanaModal('${a.id}')" class="success" style="padding:8px; font-size:0.78rem; margin:0;">
-        <span class="material-symbols-rounded" style="font-size:16px;">payments</span> دفع مبلغ / المتبقي
+        <span class="material-symbols-rounded" style="font-size:16px;">payments</span> أخذ مبلغ / المتبقي
       </button>
       <button onclick="setAmanaFullAmountDelivered('${a.id}')" class="secondary" style="padding:8px; font-size:0.78rem; margin:0;">
         <span class="material-symbols-rounded" style="font-size:16px;">task_alt</span> إيصال كامل مع المبلغ
@@ -3344,11 +3465,12 @@ function renderAmanatList() {
 
     card.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-        <div>
+        <div style="flex:1;">
           <strong style="font-size:1rem;">${a.person} — ${a.item}</strong>
           <span style="display:inline-block; margin-right:6px; padding:1px 7px; border-radius:6px; font-size:0.7rem; font-weight:700; background:var(--brand-soft); color:var(--brand);">${amanaType}</span>
           ${amtSummaryHtml}
-          <span style="display:block; font-size:0.75rem; color:var(--muted);">${a.note || ''}</span>
+          ${takesHistoryHtml}
+          <span style="display:block; font-size:0.75rem; color:var(--muted); margin-top:4px;">${a.note || ''}</span>
           ${amanaPhotoThumb}
         </div>
         <div style="text-align:left; flex-shrink:0;">
