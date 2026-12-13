@@ -1051,7 +1051,7 @@
 </div>
 
 <script>
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz-CAQjGYHI2YGt-gEl6D0HIh2g5v9OqhDRMSkKmR0qVsht0FQbhs-7Wf94slOP9B59_Q/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyDvqwosBH1leHPZN7TseEYK7uAEhKOFsnv8U6Eq79xtyQd8JUiT6lc2OyU4eJepckZ6A/exec";
 const VERSION_JSON_URL = "https://raw.githubusercontent.com/sdcvbns/SEF/refs/heads/main/version.json";
 
 const UPDATE_DURATION_SECONDS = 2 * 60; // دقيقتان
@@ -2348,7 +2348,11 @@ function getCustomerFinances(custId) {
     if (t.type === 'PAYMENT') paidUSD += Number(t.amount);
   });
 
-  const combinedHistory = [...custTrans, ...localCustTrans].sort((a,b) => new Date(b.timestamp || b.date) - new Date(a.timestamp || a.date));
+  const combinedHistory = [...custTrans, ...localCustTrans].sort((a, b) => {
+    const ta = new Date(Number(a.timestamp) || a.date || 0).getTime() || 0;
+    const tb = new Date(Number(b.timestamp) || b.date || 0).getTime() || 0;
+    return tb - ta;
+  });
 
   return {
     totalDebtIQD: debtIQD,
@@ -2391,8 +2395,8 @@ function renderCustomerAccountStatement(custId, yearVal) {
 
   const fin = getCustomerFinances(custId);
   const allChronological = [...fin.history].sort((a, b) => {
-    const ta = new Date(a.timestamp || a.date).getTime() || 0;
-    const tb = new Date(b.timestamp || b.date).getTime() || 0;
+    const ta = new Date(Number(a.timestamp) || a.date || 0).getTime() || 0;
+    const tb = new Date(Number(b.timestamp) || b.date || 0).getTime() || 0;
     return ta - tb;
   });
 
@@ -2433,7 +2437,7 @@ function renderCustomerAccountStatement(custId, yearVal) {
   container.innerHTML = `
     <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; font-size:0.76rem; color:var(--muted); margin-bottom:8px; background:var(--surface-high); padding:8px 10px; border-radius:var(--r-sm);">
       <span>مجموع الديون (${targetYear}): <b style="color:var(--danger);">${yearDebtIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--danger);">' + yearDebtUSD.toLocaleString() + ' $</b>' : ''}</span>
-      <span>مجموع التسديد (${targetYear}): <b style="color:var(--success);">${yearPaidIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--success);">' + yearPaidUSD.toLocaleString() + ' $</b>' : ''}</span>
+      <span>مجموع التسديد (${targetYear}): <b style="color:var(--success);">${yearPaidIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--success);">' + yearDebtUSD.toLocaleString() + ' $</b>' : ''}</span>
     </div>
     <div class="statement-table-wrap">
       <table class="statement-table">
@@ -2460,8 +2464,8 @@ function downloadCustomerStatementPDF(custId) {
   const fin = getCustomerFinances(custId);
 
   const allChronological = [...fin.history].sort((a, b) => {
-    const ta = new Date(a.timestamp || a.date).getTime() || 0;
-    const tb = new Date(b.timestamp || b.date).getTime() || 0;
+    const ta = new Date(Number(a.timestamp) || a.date || 0).getTime() || 0;
+    const tb = new Date(Number(b.timestamp) || b.date || 0).getTime() || 0;
     return ta - tb;
   });
   const yearRows = allChronological.filter(t => getTransactionYear(t) === String(yearVal));
@@ -3562,9 +3566,15 @@ async function confirmDeleteWithPin() {
   if (checkLockoutStatus()) return;
   const entered = document.getElementById('delete-pin-input').value.trim();
   const errEl = document.getElementById('delete-pin-error');
+  const targetAction = pendingDeleteAction;
 
   if (!entered) {
     errEl.textContent = "يرجى إدخال الرمز السري";
+    return;
+  }
+
+  if (!targetAction) {
+    closeDeleteAuthModal();
     return;
   }
 
@@ -3580,33 +3590,32 @@ async function confirmDeleteWithPin() {
 
     if (data.status === 'success') {
       localStorage.setItem(KEYS.ATTEMPTS, '3');
-      const action = pendingDeleteAction;
       closeDeleteAuthModal();
 
-      if (action.type === 'customer') {
+      if (targetAction.type === 'customer') {
         closeModal('details-modal');
         showToast("جاري حذف الزبون...");
         await fetch(SCRIPT_URL, {
           method: 'POST',
           redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'deleteCustomer', id: action.id })
+          body: JSON.stringify({ action: 'deleteCustomer', id: targetAction.id })
         });
-      } else if (action.type === 'creditorDebt') {
+      } else if (targetAction.type === 'creditorDebt') {
         showToast("جاري حذف الدين...");
         await fetch(SCRIPT_URL, {
           method: 'POST',
           redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'deleteCreditorDebt', id: action.id })
+          body: JSON.stringify({ action: 'deleteCreditorDebt', id: targetAction.id })
         });
-      } else if (action.type === 'amana') {
+      } else if (targetAction.type === 'amana') {
         showToast("جاري حذف الأمانة...");
         await fetch(SCRIPT_URL, {
           method: 'POST',
           redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'deleteAmana', id: action.id })
+          body: JSON.stringify({ action: 'deleteAmana', id: targetAction.id })
         });
       }
       await fetchAllData(true);
