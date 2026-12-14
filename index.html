@@ -1547,14 +1547,33 @@ function releaseActiveSession() {
 
 function getLocalUsdData() {
   try {
-    return JSON.parse(localStorage.getItem(KEYS.LOCAL_USD_DATA) || '{"transactions":[],"creditors":{},"amanat":{}}');
+    const parsed = JSON.parse(localStorage.getItem(KEYS.LOCAL_USD_DATA) || '{}');
+    return {
+      transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+      creditors: parsed.creditors && typeof parsed.creditors === 'object' ? parsed.creditors : {},
+      amanat: parsed.amanat && typeof parsed.amanat === 'object' ? parsed.amanat : {}
+    };
   } catch(e) {
     return {transactions:[], creditors:{}, amanat:{}};
   }
 }
 
 function saveLocalUsdData(data) {
-  localStorage.setItem(KEYS.LOCAL_USD_DATA, JSON.stringify(data));
+  localStorage.setItem(KEYS.LOCAL_USD_DATA, JSON.stringify({
+    transactions: Array.isArray(data?.transactions) ? data.transactions : [],
+    creditors: data?.creditors && typeof data.creditors === 'object' ? data.creditors : {},
+    amanat: data?.amanat && typeof data.amanat === 'object' ? data.amanat : {}
+  }));
+}
+
+function persistTransactionLocally(txObj) {
+  const usdData = getLocalUsdData();
+  const keyId = String(txObj.id || '');
+  const exists = usdData.transactions.some(x => String(x.id || '') === keyId);
+  if (!exists) {
+    usdData.transactions.unshift(txObj);
+    saveLocalUsdData(usdData);
+  }
 }
 
 function showToast(msg) {
@@ -1826,8 +1845,7 @@ function applyOfficeProfile() {
 }
 
 function buildDailyReportData() {
-  const usdData = getLocalUsdData();
-  const allTrans = [...transactions, ...usdData.transactions];
+  const allTrans = getAllCombinedTransactions();
   const todayStr = new Date().toLocaleDateString('ar-IQ');
 
   const todayTrans = allTrans.filter(t => String(t.date || '').trim() === todayStr.trim());
@@ -2270,6 +2288,11 @@ function startDailyReportAutoCycle() {
 
 async function fetchAllData(showNotify = false) {
   if (showNotify) showToast("جاري تحديث البيانات...");
+  const prevTransactions = Array.isArray(transactions) ? [...transactions] : [];
+  const prevCustomers = Array.isArray(customers) ? [...customers] : [];
+  const usdData = getLocalUsdData();
+  const localTxList = Array.isArray(usdData.transactions) ? usdData.transactions : [];
+
   try {
     const res = await fetch(SCRIPT_URL, {
       method: 'POST',
@@ -2280,11 +2303,25 @@ async function fetchAllData(showNotify = false) {
     const text = await res.text();
     const data = JSON.parse(text);
     if (data.status === 'success') {
-      customers = data.customers || [];
-      transactions = data.transactions || [];
+      customers = Array.isArray(data.customers) && data.customers.length > 0 ? data.customers : prevCustomers;
+
+      const serverTx = Array.isArray(data.transactions) ? data.transactions : [];
+      const mergedMap = new Map();
+      const makeTxKey = (t) => t && t.id ? String(t.id) : `${t.customerId}_${t.type}_${Number(t.amount || 0)}_${t.currency || 'IQD'}_${t.timestamp || t.fullDate || t.date || ''}`;
+
+      serverTx.forEach(t => mergedMap.set(makeTxKey(t), t));
+      prevTransactions.forEach(t => {
+        const k = makeTxKey(t);
+        if (!mergedMap.has(k)) mergedMap.set(k, t);
+      });
+      localTxList.forEach(t => {
+        const k = makeTxKey(t);
+        if (!mergedMap.has(k)) mergedMap.set(k, t);
+      });
+
+      transactions = Array.from(mergedMap.values());
       creditorDebts = data.creditorDebts || [];
       amanatList = (data.amanat || []).map(item => {
-        const usdData = getLocalUsdData();
         const loc = usdData.amanat && item.id ? usdData.amanat[String(item.id)] : null;
         return Object.assign({}, item, {
           takes: Array.isArray(item.takes) && item.takes.length > 0
@@ -2310,6 +2347,12 @@ async function fetchAllData(showNotify = false) {
       if (showNotify) showToast("تم تحديث البيانات بنجاح ✓");
     }
   } catch (e) {
+    const mergedFallback = new Map();
+    const makeTxKey = (t) => t && t.id ? String(t.id) : `${t.customerId}_${t.type}_${Number(t.amount || 0)}_${t.currency || 'IQD'}_${t.timestamp || t.fullDate || t.date || ''}`;
+    [...prevTransactions, ...localTxList].forEach(t => mergedFallback.set(makeTxKey(t), t));
+    transactions = Array.from(mergedFallback.values());
+    renderCustomersList();
+    renderCustomersTabList();
     if (showNotify) showToast("تعذر التحديث، تحقق من اتصال الشبكة");
   }
 }
@@ -2326,29 +2369,52 @@ function toggleUsdInput(prefix) {
 }
 
 function getCustomerFinances(custId) {
-  const custTrans = transactions.filter(t => String(t.customerId) === String(custId));
+  const targetId = String(custId);
+  const custTrans = transactions.filter(t => String(t.customerId) === targetId);
   let debtIQD = 0, paidIQD = 0;
   let debtUSD = 0, paidUSD = 0;
 
+  const seenKeys = new Set();
+  const makeTxKey = (t) => t && t.id ? String(t.id) : `${t.customerId}_${t.type}_${Number(t.amount || 0)}_${t.currency || 'IQD'}_${t.timestamp || t.fullDate || t.date || ''}`;
+
+  const uniqueCustTrans = [];
   custTrans.forEach(t => {
+    const k = makeTxKey(t);
+    if (!seenKeys.has(k)) {
+      seenKeys.add(k);
+      uniqueCustTrans.push(t);
+    }
+  });
+
+  uniqueCustTrans.forEach(t => {
     const curr = t.currency || 'IQD';
+    const amt = Number(t.amount || 0);
     if (curr === 'USD') {
-      if (t.type === 'DEBT') debtUSD += Number(t.amount);
-      if (t.type === 'PAYMENT') paidUSD += Number(t.amount);
+      if (t.type === 'DEBT') debtUSD += amt;
+      if (t.type === 'PAYMENT') paidUSD += amt;
     } else {
-      if (t.type === 'DEBT') debtIQD += Number(t.amount);
-      if (t.type === 'PAYMENT') paidIQD += Number(t.amount);
+      if (t.type === 'DEBT') debtIQD += amt;
+      if (t.type === 'PAYMENT') paidIQD += amt;
     }
   });
 
   const usdData = getLocalUsdData();
-  const localCustTrans = usdData.transactions.filter(t => String(t.customerId) === String(custId));
+  const localCustTrans = usdData.transactions.filter(t => String(t.customerId) === targetId);
   localCustTrans.forEach(t => {
-    if (t.type === 'DEBT') debtUSD += Number(t.amount);
-    if (t.type === 'PAYMENT') paidUSD += Number(t.amount);
+    const k = makeTxKey(t);
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    const amt = Number(t.amount || 0);
+    if ((t.currency || 'IQD') === 'USD') {
+      if (t.type === 'DEBT') debtUSD += amt;
+      if (t.type === 'PAYMENT') paidUSD += amt;
+    } else {
+      if (t.type === 'DEBT') debtIQD += amt;
+      if (t.type === 'PAYMENT') paidIQD += amt;
+    }
   });
 
-  const combinedHistory = [...custTrans, ...localCustTrans].sort((a, b) => {
+  const combinedHistory = [...uniqueCustTrans, ...localCustTrans.filter(t => !uniqueCustTrans.some(u => makeTxKey(u) === makeTxKey(t)))].sort((a, b) => {
     const ta = new Date(Number(a.timestamp) || a.date || 0).getTime() || 0;
     const tb = new Date(Number(b.timestamp) || b.date || 0).getTime() || 0;
     return tb - ta;
@@ -2437,7 +2503,7 @@ function renderCustomerAccountStatement(custId, yearVal) {
   container.innerHTML = `
     <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; font-size:0.76rem; color:var(--muted); margin-bottom:8px; background:var(--surface-high); padding:8px 10px; border-radius:var(--r-sm);">
       <span>مجموع الديون (${targetYear}): <b style="color:var(--danger);">${yearDebtIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--danger);">' + yearDebtUSD.toLocaleString() + ' $</b>' : ''}</span>
-      <span>مجموع التسديد (${targetYear}): <b style="color:var(--success);">${yearPaidIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--success);">' + yearDebtUSD.toLocaleString() + ' $</b>' : ''}</span>
+      <span>مجموع التسديد (${targetYear}): <b style="color:var(--success);">${yearPaidIQD.toLocaleString()} د.ع</b> ${yearDebtUSD > 0 ? '| <b style="color:var(--success);">' + yearPaidUSD.toLocaleString() + ' $</b>' : ''}</span>
     </div>
     <div class="statement-table-wrap">
       <table class="statement-table">
@@ -4304,13 +4370,14 @@ function openCustomerDetails(id, initialSubtab = 'add-debt') {
   } catch (e) {}
 }
 
-function recordMovementImmediatelyToReports(customerId, type, amount, currency, details, nowObj, photo = "") {
+function recordMovementImmediatelyToReports(customerId, type, amount, currency, details, nowObj, photo = "", txId = "") {
   const cust = customers.find(c => String(c.id) === String(customerId));
   const customerName = cust ? cust.name : String(customerId);
   const dateStr = nowObj.toLocaleDateString('ar-IQ');
   const fullDateStr = formatFullDateTimeAr(nowObj);
+  const resolvedId = txId || ('tx_' + nowObj.getTime() + '_' + Math.random().toString(36).slice(2, 6));
   const newTx = {
-    id: 'tx_' + nowObj.getTime() + '_' + Math.random().toString(36).slice(2, 6),
+    id: resolvedId,
     customerId: String(customerId),
     customerName,
     type,
@@ -4323,7 +4390,10 @@ function recordMovementImmediatelyToReports(customerId, type, amount, currency, 
     photo
   };
 
-  transactions.unshift(newTx);
+  if (!transactions.some(t => String(t.id || '') === String(resolvedId))) {
+    transactions.unshift(newTx);
+  }
+  persistTransactionLocally(newTx);
 
   let cached = null;
   try {
@@ -4348,51 +4418,56 @@ function recordMovementImmediatelyToReports(customerId, type, amount, currency, 
   cached.items = [newTx, ...(cached.items || [])].slice(0, 20);
   localStorage.setItem(KEYS.DAILY_REPORT_CACHE, JSON.stringify(cached));
   renderDailyReports(false);
+  renderCustomersList();
+  renderCustomersTabList();
+  populateTotalStatementSelectors();
+  renderTotalAllAccountsStatement();
 }
 
 async function addTransaction(customerId, type) {
-  const amount = document.getElementById('t-amount').value;
-  const currency = document.getElementById('t-currency').value === 'USD' ? 'USD' : 'IQD';
-  const details = document.getElementById('t-details').value.trim();
-  if (!amount || Number(amount) <= 0) {
+  const amountInput = document.getElementById('t-amount');
+  const currencySelect = document.getElementById('t-currency');
+  const detailsInput = document.getElementById('t-details');
+  const amount = Number(amountInput?.value || 0);
+  const currency = currencySelect?.value === 'USD' ? 'USD' : 'IQD';
+  const details = (detailsInput?.value || '').trim();
+  if (!amount || amount <= 0) {
     alert("يرجى إدخال مبلغ صحيح");
     return;
   }
 
   const photo = base64ReceiptPhoto || "";
   const nowObj = new Date();
-  const dateStr = nowObj.toLocaleDateString('ar-IQ');
-  const fullDateStr = formatFullDateTimeAr(nowObj);
+  const txId = 'tx_' + nowObj.getTime() + '_' + Math.random().toString(36).slice(2, 6);
 
-  if (photo && currency === 'USD') {
-    const usdData = getLocalUsdData();
-    usdData.transactions.unshift({
-      id: 'local_tr_' + Date.now(),
-      customerId: String(customerId),
-      type,
-      amount: Number(amount),
-      currency: 'USD',
-      details,
-      date: dateStr,
-      fullDate: fullDateStr,
-      timestamp: nowObj.getTime(),
-      photo
-    });
-    saveLocalUsdData(usdData);
+  recordMovementImmediatelyToReports(customerId, type, amount, currency, details, nowObj, photo, txId);
+  if (amountInput) amountInput.value = '';
+  if (detailsInput) detailsInput.value = '';
+  clearReceiptAttachment();
+  showToast(type === 'DEBT' ? "تمت إضافة الدين بنجاح ✓" : "تم تسجيل التسديد بنجاح ✓");
+
+  if (!document.getElementById('details-modal')?.classList.contains('hidden') && String(activeCustomerDetailsId) === String(customerId)) {
+    openCustomerDetails(customerId, activeCustomerSubtab);
   }
-
-  recordMovementImmediatelyToReports(customerId, type, amount, currency, details, nowObj, photo);
-  base64ReceiptPhoto = "";
-  closeModal('details-modal');
-  switchTab('daily-reports');
-  showToast("تمت إضافة الحركة للتقارير والحركات فوراً ✓");
 
   try {
     await fetch(SCRIPT_URL, {
       method: 'POST',
       redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'addTransaction', customerId, type, amount, currency, details, photo })
+      body: JSON.stringify({
+        action: 'addTransaction',
+        id: txId,
+        customerId: String(customerId),
+        type,
+        amount,
+        currency,
+        details,
+        date: nowObj.toLocaleDateString('ar-IQ'),
+        fullDate: formatFullDateTimeAr(nowObj),
+        timestamp: nowObj.getTime(),
+        photo
+      })
     });
   } catch(e) {}
 }
