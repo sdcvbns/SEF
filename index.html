@@ -423,6 +423,7 @@
   .theme-opt.active small { color: var(--brand); }
 
   .hidden { display: none !important; }
+  .syncing-icon { animation: spin 0.9s linear infinite; }
   .toast {
     position: fixed; bottom: 80px; left: 16px; right: 16px; background: var(--surface-high); color: var(--text);
     padding: 10px 18px; border-radius: var(--r-sm); text-align: center; z-index: 3000; max-width: 400px;
@@ -431,6 +432,15 @@
 </style>
 </head>
 <body>
+
+<!-- شاشة التحميل الأولية -->
+<div id="app-loading-screen" class="fullscreen-overlay" style="z-index: 2147483646;">
+  <div class="lock-card">
+    <div class="spinner"></div>
+    <h3 style="justify-content:center; color:var(--brand); margin-bottom:4px; font-size:1rem;">جاري تحميل النظام ومعالجة البيانات...</h3>
+    <p style="font-size:0.8rem; color:var(--muted); margin:0;">يرجى الانتظار قليلاً</p>
+  </div>
+</div>
 
 <!-- ديالوك التحديث الإجباري الكامل -->
 <div id="update-screen" class="fullscreen-overlay hidden" style="z-index: 2147483647;">
@@ -700,7 +710,7 @@
     </div>
     <div class="header-actions">
       <button class="secondary" onclick="fetchAllData(true)" title="مزامنة الآن">
-        <span class="material-symbols-rounded" style="font-size:18px;">sync</span>
+        <span class="material-symbols-rounded" id="sync-icon" style="font-size:18px;">sync</span>
       </button>
       <button class="secondary" onclick="openRightDrawer()">
         <span class="material-symbols-rounded" style="font-size:18px;">menu</span> القائمة
@@ -1069,7 +1079,7 @@
 </div>
 
 <script>
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxEmecGyR3rfaMuku-rplSl4jH-cCWSmZjKU1sLFJm4S7CGDHUafHhxenW0sGKGnsQ-dQ/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyF3GCeWjV7sDHzX9CObpW7upao3o9JuVqjfZlzgPbDoPY_9uNE5pfVIGYC1ctnQevm1A/exec";
 const VERSION_JSON_URL = "https://raw.githubusercontent.com/sdcvbns/SEF/refs/heads/main/version.json";
 
 const UPDATE_DURATION_SECONDS = 2 * 60;
@@ -1104,6 +1114,43 @@ let amanatList = [];
 let officeProfile = null;
 let officeGmail = localStorage.getItem(KEYS.OFFICE_GMAIL) || "";
 let isFetchingAllData = false;
+
+function normalizeGmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function getLockedOfficeEmail() {
+  const locked = normalizeGmail(localStorage.getItem(KEYS.OFFICE_GMAIL) || '');
+  if (locked) {
+    officeGmail = locked;
+    return locked;
+  }
+  const fromProfile = normalizeGmail(officeProfile?.email || officeProfile?.gmail || '');
+  if (fromProfile) {
+    officeGmail = fromProfile;
+    localStorage.setItem(KEYS.OFFICE_GMAIL, fromProfile);
+    localStorage.setItem(KEYS.OFFICE_GMAIL_LOCKED, 'true');
+    return fromProfile;
+  }
+  return '';
+}
+
+function getActiveOfficeEmail() {
+  return getLockedOfficeEmail();
+}
+
+function setLockedOfficeEmailOnce(email) {
+  const cleanEmail = normalizeGmail(email);
+  if (!cleanEmail) return false;
+  const existingLocked = getLockedOfficeEmail();
+  if (existingLocked && existingLocked !== cleanEmail) {
+    return false;
+  }
+  officeGmail = cleanEmail;
+  localStorage.setItem(KEYS.OFFICE_GMAIL, cleanEmail);
+  localStorage.setItem(KEYS.OFFICE_GMAIL_LOCKED, 'true');
+  return true;
+}
 
 function updateOfficeEmailUI() {
   const email = getLockedOfficeEmail();
@@ -2496,11 +2543,22 @@ function makeTxKey(rawT) {
   return `${t.customerId || ''}_${t.type || ''}_${parseNumericAmount(t.amount)}_${t.currency || 'IQD'}_${t.timestamp || t.date || ''}`;
 }
 
+function hideAppLoading() {
+  document.getElementById('app-loading-screen')?.classList.add('hidden');
+}
+
+function setSyncIndicator(active) {
+  document.getElementById('sync-icon')?.classList.toggle('syncing-icon', active);
+  const st = document.getElementById('status-text');
+  if (st) st.textContent = active ? 'جاري معالجة البيانات في الخلفية...' : 'متصل بحساب Gmail المكتب ومؤمّن';
+}
+
 async function fetchAllData(showNotify = false) {
   if (isFetchingAllData) return;
   const activeEmail = getLockedOfficeEmail();
   if (!activeEmail) return;
   isFetchingAllData = true;
+  setSyncIndicator(true);
   if (showNotify) showToast("جاري المزامنة مع حساب الجميل...");
 
   try {
@@ -2595,6 +2653,7 @@ async function fetchAllData(showNotify = false) {
     if (showNotify) showToast("تعذرت المزامنة: " + (e && e.message ? e.message : 'تحقق من الشبكة'));
   } finally {
     isFetchingAllData = false;
+    setSyncIndicator(false);
   }
 }
 
@@ -4745,7 +4804,7 @@ function switchTab(tab) {
   }
 }
 
-window.addEventListener('DOMContentLoaded', async () => {
+async function startupApp() {
   const savedTheme = localStorage.getItem(KEYS.THEME) || 'dark';
   setTheme(savedTheme);
 
@@ -4789,6 +4848,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       startDailyReportAutoCycle();
       populateTotalStatementSelectors();
       renderTotalAllAccountsStatement();
+      hideAppLoading();
       await fetchAllData(false);
     } else {
       document.getElementById('onboarding-screen').classList.add('hidden');
@@ -4798,6 +4858,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     showObStep(1);
     document.getElementById('onboarding-screen').classList.remove('hidden');
   }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  startupApp().catch(e => console.error(e)).finally(hideAppLoading);
 });
 
 window.addEventListener('pagehide', releaseActiveSession);
