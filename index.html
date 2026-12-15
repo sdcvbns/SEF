@@ -551,17 +551,11 @@
       حساب Gmail مثبّت نهائياً. أدخل رمز الدخول لفتح ومزامنة البيانات.
     </p>
     <input type="email" id="login-gmail-input" placeholder="حساب الجميل (example@gmail.com)..." style="text-align:center; margin-bottom:8px;">
-    <button type="button" id="unlock-email-once-btn" class="secondary" onclick="enableOneTimeEmailChange()" style="margin-bottom:10px; padding:8px 12px; font-size:0.78rem;">
-      <span class="material-symbols-rounded" style="font-size:16px;">edit</span> تغيير الإيميل (فرصة أخيرة لمرة واحدة فقط)
-    </button>
     <input type="password" id="secret-code-input" placeholder="رمز الدخول..." style="text-align:center; font-size:1.25rem; letter-spacing:4px; margin-bottom:10px;">
     <button id="login-btn" onclick="verifyInitialLogin()">
       <span class="material-symbols-rounded">login</span> دخول للنظام
     </button>
     <p id="lock-error" style="color:var(--danger); font-size:0.82rem; margin-top:8px;"></p>
-    <button type="button" class="secondary" onclick="resetEmailAndGoToOnboarding()" style="margin-top:10px; padding:8px 12px; font-size:0.78rem;">
-      <span class="material-symbols-rounded" style="font-size:16px;">restart_alt</span> إعادة ضبط الإيميل وإنشاء حساب جديد
-    </button>
   </div>
 </div>
 
@@ -1075,7 +1069,7 @@
 </div>
 
 <script>
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzv9YqHDLTvB62WhZ_pHaruK7LZadWtVfOR4WKLLiORDVylyufJXefwWIE37LkgFCmsVw/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxEmecGyR3rfaMuku-rplSl4jH-cCWSmZjKU1sLFJm4S7CGDHUafHhxenW0sGKGnsQ-dQ/exec";
 const VERSION_JSON_URL = "https://raw.githubusercontent.com/sdcvbns/SEF/refs/heads/main/version.json";
 
 const UPDATE_DURATION_SECONDS = 2 * 60;
@@ -1096,7 +1090,6 @@ const KEYS = {
   REMOTE_UPDATE_CACHE: 'office_remote_update_cache_v1',
   OFFICE_GMAIL: 'office_gmail_account_v1',
   OFFICE_GMAIL_LOCKED: 'office_gmail_locked_v1',
-  OFFICE_GMAIL_CHANGED_ONCE: 'office_gmail_changed_once_v1',
   OFFICE_PROFILE: 'office_profile_cache_v1'
 };
 
@@ -1111,110 +1104,9 @@ let amanatList = [];
 let officeProfile = null;
 let officeGmail = localStorage.getItem(KEYS.OFFICE_GMAIL) || "";
 let isFetchingAllData = false;
-let isOneTimeEmailEditActive = false;
-
-function hasUsedOneTimeEmailChange() {
-  return localStorage.getItem(KEYS.OFFICE_GMAIL_CHANGED_ONCE) === 'true';
-}
-
-function enableOneTimeEmailChange() {
-  if (hasUsedOneTimeEmailChange()) {
-    showToast("تم استنفاد فرصة تغيير الإيميل مسبقاً ولا يمكن تغييره مرة أخرى");
-    return;
-  }
-  isOneTimeEmailEditActive = true;
-  const loginGmailInput = document.getElementById('login-gmail-input');
-  const unlockBtn = document.getElementById('unlock-email-once-btn');
-  const hintEl = document.getElementById('lock-gmail-hint');
-
-  if (loginGmailInput) {
-    loginGmailInput.readOnly = false;
-    loginGmailInput.disabled = false;
-    loginGmailInput.focus();
-    loginGmailInput.select();
-  }
-  if (unlockBtn) unlockBtn.classList.add('hidden');
-  if (hintEl) {
-    hintEl.innerHTML = `<strong style="color:var(--brand);">تنبيه:</strong> هذه فرصتك الأخيرة لتعديل حساب Gmail لمرة واحدة فقط، وبعد تسجيل الدخول سيُثبّت نهائياً.`;
-  }
-}
-
-async function resetEmailAndGoToOnboarding() {
-  try {
-    await sendToGoogleSheet({ action: 'resetOfficeAccount' }, 8000);
-  } catch (e) {}
-
-  officeGmail = "";
-  officeProfile = null;
-  isOneTimeEmailEditActive = false;
-
-  localStorage.removeItem(KEYS.FIRST_LOGIN_DONE);
-  localStorage.removeItem(KEYS.OFFICE_GMAIL);
-  localStorage.removeItem(KEYS.OFFICE_GMAIL_LOCKED);
-  localStorage.removeItem(KEYS.OFFICE_GMAIL_CHANGED_ONCE);
-  localStorage.removeItem(KEYS.OFFICE_PROFILE);
-  localStorage.removeItem(KEYS.ACTIVE_SESSION);
-  sessionStorage.removeItem('office_tab_session_id');
-
-  const emailInput = document.getElementById('login-gmail-input');
-  const pinInput = document.getElementById('secret-code-input');
-  const errEl = document.getElementById('lock-error');
-  if (emailInput) {
-    emailInput.value = '';
-    emailInput.readOnly = false;
-    emailInput.disabled = false;
-  }
-  if (pinInput) pinInput.value = '';
-  if (errEl) errEl.textContent = '';
-
-  showObStep(1);
-  document.querySelector('.step-dots')?.classList.remove('hidden');
-  document.getElementById('ob-loading')?.classList.add('hidden');
-  document.getElementById('lock-screen').classList.add('hidden');
-  document.getElementById('onboarding-screen').classList.remove('hidden');
-  showToast("تمت إعادة الضبط — يمكنك الآن إنشاء حساب جديد ✓");
-}
-
-function normalizeGmail(email) {
-  return String(email || '').trim().toLowerCase();
-}
-
-function getLockedOfficeEmail() {
-  const locked = normalizeGmail(localStorage.getItem(KEYS.OFFICE_GMAIL) || '');
-  if (locked) {
-    officeGmail = locked;
-    return locked;
-  }
-  const fromProfile = normalizeGmail(officeProfile?.email || officeProfile?.gmail || '');
-  if (fromProfile) {
-    officeGmail = fromProfile;
-    localStorage.setItem(KEYS.OFFICE_GMAIL, fromProfile);
-    localStorage.setItem(KEYS.OFFICE_GMAIL_LOCKED, 'true');
-    return fromProfile;
-  }
-  return '';
-}
-
-function getActiveOfficeEmail() {
-  return getLockedOfficeEmail();
-}
-
-function setLockedOfficeEmailOnce(email) {
-  const cleanEmail = normalizeGmail(email);
-  if (!cleanEmail) return false;
-  const existingLocked = getLockedOfficeEmail();
-  if (existingLocked && existingLocked !== cleanEmail) {
-    return false;
-  }
-  officeGmail = cleanEmail;
-  localStorage.setItem(KEYS.OFFICE_GMAIL, cleanEmail);
-  localStorage.setItem(KEYS.OFFICE_GMAIL_LOCKED, 'true');
-  return true;
-}
 
 function updateOfficeEmailUI() {
   const email = getLockedOfficeEmail();
-  const usedOnce = hasUsedOneTimeEmailChange();
 
   const drawerEmailEl = document.getElementById('drawer-office-email');
   if (drawerEmailEl) drawerEmailEl.textContent = email || 'غير محدد';
@@ -1227,11 +1119,8 @@ function updateOfficeEmailUI() {
   }
 
   const loginGmailInput = document.getElementById('login-gmail-input');
-  const unlockBtn = document.getElementById('unlock-email-once-btn');
-  const hintEl = document.getElementById('lock-gmail-hint');
-
   if (loginGmailInput) {
-    if (email && !isOneTimeEmailEditActive) {
+    if (email) {
       loginGmailInput.value = email;
       loginGmailInput.readOnly = true;
       loginGmailInput.disabled = true;
@@ -1239,20 +1128,6 @@ function updateOfficeEmailUI() {
       loginGmailInput.readOnly = false;
       loginGmailInput.disabled = false;
     }
-  }
-
-  if (unlockBtn) {
-    if (!email || usedOnce || isOneTimeEmailEditActive) {
-      unlockBtn.classList.add('hidden');
-    } else {
-      unlockBtn.classList.remove('hidden');
-    }
-  }
-
-  if (hintEl && !isOneTimeEmailEditActive) {
-    hintEl.textContent = usedOnce
-      ? "تم تثبيت حساب Gmail نهائياً بعد استخدام الفرصة الأخيرة ولا يمكن تغييره."
-      : "حساب Gmail مثبّت. لديك فرصة أخيرة لتغييره لمرة واحدة فقط أو أدخل رمز الدخول مباشرة.";
   }
 }
 
@@ -2076,8 +1951,7 @@ async function verifyInitialLoginImpl() {
   if (checkUpdateStateOnLoad()) return;
   const lockedEmail = getLockedOfficeEmail();
   const inputFieldEmail = normalizeGmail(document.getElementById('login-gmail-input')?.value || '');
-  const canChangeEmailNow = isOneTimeEmailEditActive && !hasUsedOneTimeEmailChange();
-  const inputGmail = canChangeEmailNow ? inputFieldEmail : (lockedEmail || inputFieldEmail);
+  const inputGmail = lockedEmail || inputFieldEmail;
   const inputPin = document.getElementById('secret-code-input').value.trim();
   const errorEl = document.getElementById('lock-error');
   const loginBtn = document.getElementById('login-btn');
@@ -2086,7 +1960,7 @@ async function verifyInitialLoginImpl() {
     errorEl.textContent = "يرجى إدخال حساب Gmail الخاص بالمكتب";
     return;
   }
-  if (!canChangeEmailNow && lockedEmail && inputFieldEmail && inputFieldEmail !== lockedEmail) {
+  if (lockedEmail && inputFieldEmail && inputFieldEmail !== lockedEmail) {
     errorEl.textContent = "لا يمكن تغيير حساب Gmail المثبّت!";
     updateOfficeEmailUI();
     return;
@@ -2102,7 +1976,6 @@ async function verifyInitialLoginImpl() {
 
   const candidateSessionId = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
   const deviceId = getOrCreateDeviceId();
-  const isEmailBeingChanged = canChangeEmailNow && lockedEmail && inputGmail !== lockedEmail;
 
   try {
     const data = await sendToGoogleSheet({
@@ -2110,8 +1983,6 @@ async function verifyInitialLoginImpl() {
       code: String(inputPin),
       officeEmail: inputGmail,
       email: inputGmail,
-      previousEmail: lockedEmail,
-      oneTimeEmailChange: isEmailBeingChanged,
       sessionId: candidateSessionId,
       deviceId: deviceId,
       now: Date.now(),
@@ -2126,15 +1997,7 @@ async function verifyInitialLoginImpl() {
         return;
       }
 
-      if (isEmailBeingChanged) {
-        officeGmail = inputGmail;
-        localStorage.setItem(KEYS.OFFICE_GMAIL, inputGmail);
-        localStorage.setItem(KEYS.OFFICE_GMAIL_LOCKED, 'true');
-        localStorage.setItem(KEYS.OFFICE_GMAIL_CHANGED_ONCE, 'true');
-      } else {
-        setLockedOfficeEmailOnce(inputGmail);
-      }
-      isOneTimeEmailEditActive = false;
+      setLockedOfficeEmailOnce(inputGmail);
 
       if (data.profile) {
         officeProfile = Object.assign({}, data.profile, { email: getLockedOfficeEmail() });
